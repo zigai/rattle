@@ -1,6 +1,6 @@
 # Rattle
 
-[![tests](https://img.shields.io/github/actions/workflow/status/zigai/rattle/tests.yml?branch=main&label=tests&labelColor=30363d)](https://github.com/zigai/rattle/actions/workflows/tests.yml)
+[![tests](https://img.shields.io/github/actions/workflow/status/zigai/rattle/tests.yml?branch=master&label=tests&labelColor=30363d)](https://github.com/zigai/rattle/actions/workflows/tests.yml)
 [![docs](https://img.shields.io/readthedocs/rattle?label=docs&logo=readthedocs&logoColor=white&labelColor=30363d)](https://rattle.readthedocs.io/en/latest/)
 [![PyPI](https://img.shields.io/pypi/v/rattle-lint?label=PyPI&color=blue&logo=pypi&logoColor=white&labelColor=30363d)](https://pypi.org/project/rattle-lint/)
 [![Python](https://img.shields.io/badge/Python-3.11+-blue?logo=python&logoColor=white&labelColor=30363d)](pyproject.toml)
@@ -50,7 +50,7 @@ pip install "rattle-lint[lsp]"
 The official AI agent skill can be installed from this repo.
 
 ```bash
-npx skills add https://github.com/zigai/rattle/tree/main/src/rattle/.agents/skills/create-rattle-lint-rules
+npx skills add https://github.com/zigai/rattle/tree/master/src/rattle/.agents/skills/create-rattle-lint-rules
 ```
 
 or

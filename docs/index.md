@@ -5,7 +5,7 @@
 [![PyPI version](https://badge.fury.io/py/rattle-lint.svg)](https://badge.fury.io/py/rattle-lint)
 ![Supported versions](https://img.shields.io/badge/python-3.11+-blue.svg)
 [![Downloads](https://static.pepy.tech/badge/rattle-lint)](https://pepy.tech/project/rattle-lint)
-[![License: MIT](https://img.shields.io/badge/license-MIT-4b5563.svg)](https://github.com/zigai/rattle/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-4b5563.svg)](https://github.com/zigai/rattle/blob/master/LICENSE)
 
 Rattle is a Python linting framework built on [LibCST](https://libcst.readthedocs.io) with support for autofixes, custom in-repo lint rules, and hierarchical configuration. It is meant to be used alongside [Ruff](https://docs.astral.sh/ruff/). Outside the opt-in `legacy` collection, Rattle intentionally avoids rules that duplicate Ruff checks, so use a comprehensive Ruff configuration for those checks; Ruff is considerably faster.
 
@@ -45,7 +45,7 @@ pip install "rattle-lint[lsp]"
 The official AI agent skill can be installed from this repo.
 
 ```bash
-npx skills add https://github.com/zigai/rattle/tree/main/src/rattle/.agents/skills/create-rattle-lint-rules
+npx skills add https://github.com/zigai/rattle/tree/master/src/rattle/.agents/skills/create-rattle-lint-rules
 ```
 
 or
