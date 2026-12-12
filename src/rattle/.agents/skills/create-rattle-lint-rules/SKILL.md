@@ -1,7 +1,7 @@
 ---
 name: create-rattle-lint-rules
 description: Author and configure custom Rattle lint rules and autofixes. Use when adding Rattle to a Python project or creating, testing, or refining in-repo Rattle rules.
-disable-model-invocation: true
+disable-model-invocation: false
 user-invocable: true
 ---
 
@@ -153,7 +153,7 @@ Enable local rules with import selectors and use canonical kebab-case names in
 configuration and CLI commands. Target options at one concrete rule, never a
 package or module selector. Install rule dependencies in the Python environment
 running Rattle. For a uv project with Rattle installed as a project dependency,
-use `uv run python -m rattle check .`.
+use `uv run rattle check .`.
 
 Complete this step when `rattle rules <path>` resolves the intended rule,
 settings, and path scope without enabling unrelated rules.
