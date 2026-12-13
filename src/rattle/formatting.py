@@ -38,7 +38,7 @@ def _resolve_required_executable(name: str) -> str:
 
 
 def _run_ruff_format(args: list[str], *, input_bytes: bytes | None = None) -> bytes:
-    proc = subprocess.run(  # noqa: S603 - fixed executable and args
+    proc = subprocess.run(
         [_resolve_required_executable("ruff"), "format", *args],
         input=input_bytes,
         capture_output=True,

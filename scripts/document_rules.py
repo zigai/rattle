@@ -671,8 +671,8 @@ def git_executable() -> str:
 def commit_generated_docs(message: str) -> None:
     git = git_executable()
     paths = [git_path(path) for path in generated_paths()]
-    subprocess.run([git, "add", "--", *paths], cwd=PROJECT_ROOT, check=True)  # noqa: S603
-    diff = subprocess.run(  # noqa: S603
+    subprocess.run([git, "add", "--", *paths], cwd=PROJECT_ROOT, check=True)
+    diff = subprocess.run(
         [git, "diff", "--cached", "--quiet", "--", *paths],
         cwd=PROJECT_ROOT,
         check=False,
@@ -682,9 +682,7 @@ def commit_generated_docs(message: str) -> None:
     if diff.returncode != 1:
         raise subprocess.CalledProcessError(diff.returncode, diff.args)
 
-    subprocess.run(  # noqa: S603
-        [git, "commit", "-m", message, "--", *paths], cwd=PROJECT_ROOT, check=True
-    )
+    subprocess.run([git, "commit", "-m", message, "--", *paths], cwd=PROJECT_ROOT, check=True)
 
 
 def generate_rule_docs(
