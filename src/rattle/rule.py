@@ -370,6 +370,7 @@ class LintRule(BatchableCSTVisitor):
         self._violations: list[LintViolation] = []
         self._lint_ignore_enabled = True
         self._config_root = Path.cwd()
+        self._source_bytes: FileContent | None = None
         self.settings: Mapping[str, RuleOptionValue] = MappingProxyType({})
 
     def __init_subclass__(cls) -> None:

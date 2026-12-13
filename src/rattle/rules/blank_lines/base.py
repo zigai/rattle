@@ -44,7 +44,12 @@ from rattle.rules.helpers import is_docstring_statement, validate_non_negative_i
 
 
 @lru_cache(maxsize=1)
-def _module_source_lines(module: cst.Module) -> tuple[str, ...]:
+def _module_source_lines(
+    module: cst.Module,
+    source_bytes: bytes | None = None,
+) -> tuple[str, ...]:
+    if source_bytes is not None:
+        return tuple(source_bytes.decode(module.encoding).splitlines())
     return tuple(module.code.splitlines())
 
 
@@ -71,7 +76,7 @@ class BaseBlankLinesRule(BatchableCSTVisitor):
         ) -> None: ...
 
     def _set_source_lines(self, node: cst.Module) -> None:
-        self._source_lines_cache = _module_source_lines(node)
+        self._source_lines_cache = _module_source_lines(node, getattr(self, "_source_bytes", None))
 
     def visit_Module(self, node: cst.Module) -> None:
         self._set_source_lines(node)

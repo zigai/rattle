@@ -4,7 +4,6 @@
 # LICENSE file in the root directory of this source tree.
 
 import libcst as cst
-import libcst.matchers as m
 from libcst.metadata import (
     PositionProvider,
     QualifiedName,
@@ -18,6 +17,7 @@ from rattle.rules.helpers import (
     AssignmentAliasTracker,
     attribute_root_is_imported_module,
     dotted_name,
+    has_comments,
 )
 
 
@@ -232,15 +232,19 @@ class VariadicCallableSyntax(LintRule):
     def visit_Subscript(self, node: cst.Subscript) -> None:
         if not self._is_callable_annotation(node.value):
             return
-        if len(node.slice) == 2 and m.matches(
-            node.slice[0],
-            m.SubscriptElement(slice=m.Index(value=m.List(elements=[m.Element(m.Ellipsis())]))),
+        if len(node.slice) != 2:
+            return
+        first_slice = node.slice[0]
+        if not isinstance(first_slice.slice, cst.Index):
+            return
+        list_expression = first_slice.slice.value
+        if (
+            isinstance(list_expression, cst.List)
+            and len(list_expression.elements) == 1
+            and isinstance(list_expression.elements[0], cst.Element)
+            and isinstance(list_expression.elements[0].value, cst.Ellipsis)
         ):
-            first_slice = node.slice[0]
-            if not isinstance(first_slice.slice, cst.Index):
-                return
-            list_expression = first_slice.slice.value
-            if m.findall(list_expression, m.Comment()):
+            if has_comments(list_expression):
                 self.report(node, self.MESSAGE)
                 return
 

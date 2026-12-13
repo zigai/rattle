@@ -4,7 +4,6 @@
 # LICENSE file in the root directory of this source tree.
 
 import libcst as cst
-import libcst.matchers as m
 
 from rattle.rule import Invalid, LintRule, Valid
 from rattle.rules.helpers import is_static_literal_expression
@@ -204,19 +203,17 @@ class SortedAttributes(LintRule):
         return any(empty_line.comment is None for empty_line in line.leading_lines)
 
     def _is_sortable_assignment(self, line: LineType) -> bool:
-        if not m.matches(
-            line,
-            m.SimpleStatementLine(
-                body=[
-                    m.OneOf(
-                        m.Assign(targets=[m.AssignTarget(target=m.Name())]),
-                        m.AnnAssign(target=m.Name()),
-                    )
-                ]
-            ),
-        ):
+        if not isinstance(line, cst.SimpleStatementLine) or len(line.body) != 1:
             return False
-        name = self._get_assign_name(line)
+        statement = line.body[0]
+        if isinstance(statement, cst.Assign):
+            if len(statement.targets) != 1 or not isinstance(statement.targets[0].target, cst.Name):
+                return False
+            name = statement.targets[0].target.value
+        elif isinstance(statement, cst.AnnAssign) and isinstance(statement.target, cst.Name):
+            name = statement.target.value
+        else:
+            return False
         return not (name.startswith("__") and name.endswith("__"))
 
     def _get_assign_name(self, line: LineType) -> str:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import libcst as cst
-import libcst.matchers as m
 from libcst.metadata import (
     ParentNodeProvider,
     QualifiedName,
@@ -205,7 +204,14 @@ class NoAnnotatedSelf(LintRule):
     def _extract_annotation_names(annot_expr: cst.BaseExpression) -> set[str]:
         if isinstance(annot_expr, cst.SimpleString):
             return {annot_expr.value.strip("'\"")}
-        return {n.value for n in m.findall(annot_expr, m.Name()) if isinstance(n, cst.Name)}
+        names: set[str] = set()
+
+        class _NameCollector(cst.CSTVisitor):
+            def visit_Name(self, node: cst.Name) -> None:
+                names.add(node.value)
+
+        annot_expr.visit(_NameCollector())
+        return names
 
     def _is_non_instance_method(self, node: cst.FunctionDef) -> bool:
         return any(

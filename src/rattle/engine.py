@@ -6,12 +6,12 @@
 import logging
 import time
 from collections import defaultdict
-from collections.abc import Callable, Collection, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from types import MappingProxyType
+from typing import TypeVar, overload
 
 from libcst import CSTNode, CSTTransformer, CSTVisitor, Module, parse_module
 from libcst._metadata_dependent import LazyValue
@@ -137,22 +137,26 @@ def _gather_providers(providers: Collection[ProviderT]) -> set[ProviderT]:
     return gathered
 
 
-class _NodeCollector(CSTVisitor):
+_MISSING = object()
+_T = TypeVar("_T")
+
+
+class _ParentCollector(CSTVisitor):
     def __init__(self) -> None:
         super().__init__()
-        self.nodes: list[CSTNode] = []
         self.parents: dict[CSTNode, CSTNode] = {}
-        self._children: list[list[CSTNode]] = [[]]
+        self._stack: list[CSTNode] = []
 
     def on_visit(self, node: CSTNode) -> bool:
-        self.nodes.append(node)
-        self._children[-1].append(node)
-        self._children.append([])
+        stack = self._stack
+        if stack:
+            self.parents[node] = stack[-1]
+        stack.append(node)
         return True
 
     def on_leave(self, original_node: CSTNode) -> None:
-        for child in self._children.pop():
-            self.parents[child] = original_node
+        del original_node
+        self._stack.pop()
 
     def on_visit_attribute(self, node: CSTNode, attribute: str) -> None:
         pass
@@ -161,24 +165,121 @@ class _NodeCollector(CSTVisitor):
         pass
 
 
-def _qualified_name_metadata(
-    nodes: Collection[CSTNode],
-    scopes: Mapping[CSTNode, object],
-) -> dict[CSTNode, object]:
-    computed: dict[CSTNode, object] = {}
-    for node in nodes:
-        scope = scopes.get(node)
+class _LazyParentMapping(Mapping[CSTNode, CSTNode]):
+    __slots__ = ("_complete", "_module", "_parents")
+
+    def __init__(self, module: Module) -> None:
+        self._module = module
+        self._parents: dict[CSTNode, CSTNode] = {}
+        self._complete = False
+
+    def _populate_all(self) -> None:
+        if self._complete:
+            return
+        collector = _ParentCollector()
+        self._module.visit(collector)
+        self._parents = collector.parents
+        self._complete = True
+
+    def __getitem__(self, node: CSTNode) -> CSTNode:
+        parent = self._parents.get(node)
+        if parent is not None:
+            return parent
+        if node is self._module:
+            raise KeyError(node)
+        if not self._complete:
+            self._populate_all()
+            return self._parents[node]
+        raise KeyError(node)
+
+    @overload
+    def get(self, key: CSTNode, /) -> CSTNode | None: ...
+
+    @overload
+    def get(self, key: CSTNode, /, default: _T) -> CSTNode | _T: ...
+
+    def get(self, key: CSTNode, /, default: object = None) -> object:
+        parent = self._parents.get(key)
+        if parent is not None:
+            return parent
+        if key is self._module:
+            return default
+        if not self._complete:
+            self._populate_all()
+            return self._parents.get(key, default)
+        return default
+
+    def __contains__(self, node: object) -> bool:
+        if node in self._parents:
+            return True
+        if node is self._module or self._complete:
+            return False
+        self._populate_all()
+        return node in self._parents
+
+    def __iter__(self) -> Iterator[CSTNode]:
+        self._populate_all()
+        return iter(self._parents)
+
+    def __len__(self) -> int:
+        self._populate_all()
+        return len(self._parents)
+
+
+class _LazyQualifiedNameMapping(Mapping[CSTNode, object]):
+    __slots__ = ("_cache", "_scopes")
+
+    def __init__(self, scopes: Mapping[CSTNode, object]) -> None:
+        self._scopes = scopes
+        self._cache: dict[CSTNode, object] = {}
+
+    def __getitem__(self, node: CSTNode) -> object:
+        cached = self._cache.get(node)
+        if cached is not None:
+            return cached
+        scope = self._scopes.get(node)
         if isinstance(scope, LazyValue):
             scope = scope()
-        if isinstance(scope, Scope):
-            computed[node] = LazyValue(partial(scope.get_qualified_names_for, node))
-        else:
-            computed[node] = set()
-    return computed
+        value: object = scope.get_qualified_names_for(node) if isinstance(scope, Scope) else set()
+        self._cache[node] = value
+        return value
+
+    @overload
+    def get(self, key: CSTNode, /) -> object: ...
+
+    @overload
+    def get(self, key: CSTNode, /, default: _T) -> object | _T: ...
+
+    def get(self, key: CSTNode, /, default: object = None) -> object:
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        scope = self._scopes.get(key, _MISSING)
+        if scope is _MISSING:
+            return default
+        if isinstance(scope, LazyValue):
+            scope = scope()
+        value: object = scope.get_qualified_names_for(key) if isinstance(scope, Scope) else set()
+        self._cache[key] = value
+        return value
+
+    def __contains__(self, node: object) -> bool:
+        return node in self._scopes
+
+    def __iter__(self) -> Iterator[CSTNode]:
+        return iter(self._scopes)
+
+    def __len__(self) -> int:
+        return len(self._scopes)
 
 
 class _BatchedRuleVisitor(CSTVisitor):
-    def __init__(self, rules: Collection[LintRule]) -> None:
+    def __init__(
+        self,
+        rules: Collection[LintRule],
+        *,
+        parent_map: _LazyParentMapping | None = None,
+    ) -> None:
         super().__init__()
         self._methods: dict[str, list[VisitorMethod]] = {}
         for rule in rules:
@@ -188,8 +289,16 @@ class _BatchedRuleVisitor(CSTVisitor):
         self._leave_methods: dict[type[CSTNode], list[VisitorMethod]] = {}
         self._attribute_methods: dict[tuple[str, type[CSTNode], str], list[VisitorMethod]] = {}
         self._has_attribute_methods = any("_" in name.partition("_")[2] for name in self._methods)
+        self._parent_map = parent_map
+        self._parent_stack: list[CSTNode] = []
 
     def on_visit(self, node: CSTNode) -> bool:
+        parent_map = self._parent_map
+        if parent_map is not None:
+            stack = self._parent_stack
+            if stack and not parent_map._complete:
+                parent_map._parents[node] = stack[-1]
+            stack.append(node)
         node_type = type(node)
         methods = self._visit_methods.get(node_type)
         if methods is None:
@@ -207,6 +316,8 @@ class _BatchedRuleVisitor(CSTVisitor):
             self._leave_methods[node_type] = methods
         for method in methods:
             method(original_node)
+        if self._parent_map is not None:
+            self._parent_stack.pop()
 
     def on_visit_attribute(self, node: CSTNode, attribute: str) -> None:
         if self._has_attribute_methods:
@@ -237,10 +348,10 @@ def _resolve_metadata(
     wrapper: MetadataWrapper,
     providers: Collection[ProviderT],
     cache: Mapping[ProviderT, object],
-) -> None:
+) -> _LazyParentMapping | None:
     resolved = wrapper._metadata
     remaining = _gather_providers(providers) - resolved.keys()
-    collector: _NodeCollector | None = None
+    parent_map: _LazyParentMapping | None = None
     while remaining:
         ready = {
             provider
@@ -249,19 +360,16 @@ def _resolve_metadata(
         }
         if not ready:
             wrapper.resolve_many(remaining)
-            return
+            return parent_map
 
         batched: set[ProviderT] = set()
         for provider_type in ready:
-            if provider_type is ParentNodeProvider or provider_type is QualifiedNameProvider:
-                if collector is None:
-                    collector = _NodeCollector()
-                    wrapper.module.visit(collector)
-                resolved[provider_type] = MappingProxyType(
-                    collector.parents
-                    if provider_type is ParentNodeProvider
-                    else _qualified_name_metadata(collector.nodes, resolved[ScopeProvider])
-                )
+            if provider_type is QualifiedNameProvider:
+                resolved[provider_type] = _LazyQualifiedNameMapping(resolved[ScopeProvider])
+                continue
+            if provider_type is ParentNodeProvider:
+                parent_map = _LazyParentMapping(wrapper.module)
+                resolved[provider_type] = parent_map
                 continue
             provider = (
                 provider_type(cache.get(provider_type))
@@ -281,6 +389,7 @@ def _resolve_metadata(
         if batched:
             wrapper.resolve_many(batched)
         remaining -= ready
+    return parent_map
 
 
 def _rule_source_filter(rule_type: type[LintRule]) -> tuple[bytes, ...] | None:
@@ -376,6 +485,7 @@ class LintRunner:
             if not _rule_may_match_source(rule, self.source):
                 continue
             rule._config_root = config.root
+            rule._source_bytes = self.source
             rule._lint_ignore_enabled = lint_ignore_enabled
             if lint_ignore_enabled:
                 _ensure_parent_metadata(rule)
@@ -418,7 +528,7 @@ class LintRunner:
         wrapper = MetadataWrapper(self.module, unsafe_skip_copy=True, cache=metadata_cache)
         try:
             if metadata_rules:
-                _resolve_metadata(
+                parent_map = _resolve_metadata(
                     wrapper,
                     {
                         provider
@@ -430,7 +540,7 @@ class LintRunner:
                 with ExitStack() as stack:
                     for rule in active_rules:
                         stack.enter_context(rule.resolve(wrapper))
-                    self.module.visit(_BatchedRuleVisitor(active_rules))
+                    self.module.visit(_BatchedRuleVisitor(active_rules, parent_map=parent_map))
             elif plain_rules:
                 self.module.visit(_BatchedRuleVisitor(plain_rules))
         except AstParseError:
@@ -464,82 +574,85 @@ class LintRunner:
 
         return count
 
-    def apply_replacements(  # noqa: C901 - composes nested replacement trees
-        self, violations: Collection[LintViolation]
-    ) -> Module:
+    def apply_replacements(self, violations: Collection[LintViolation]) -> Module:
         """Apply any autofixes to the module, and return the resulting source code."""
         replacements = {v.node: v.replacement for v in violations if v.replacement}
-
-        class DescendantCollector(CSTTransformer):
-            def __init__(self) -> None:
-                self.nodes: set[CSTNode] = set()
-
-            def on_visit(self, node: CSTNode) -> bool:
-                self.nodes.add(node)
-                return True
-
-        class StructuralReplacementTransformer(CSTTransformer):
-            def __init__(
-                self,
-                nested_replacements: Mapping[CSTNode, NodeReplacement[CSTNode]],
-                tree_nodes: set[CSTNode],
-            ) -> None:
-                self._pending = dict(nested_replacements)
-                self._tree_nodes = tree_nodes
-
-            # libcst 1.9 types on_leave as returning the visited node's own type, but its runtime
-            # accepts any node or sentinel that fits the parent field, and libcst's own
-            # _ChildReplacementTransformer overrides it the same way. Covered by
-            # tests/execution/test_engine.py; drop the ignore when libcst widens the stub.
-            def on_leave(  # pyrefly: ignore[bad-override]
-                self,
-                original_node: CSTNode,
-                updated_node: CSTNode,
-            ) -> NodeReplacement[CSTNode]:
-                for source in tuple(self._pending):
-                    if original_node is source:
-                        return self._pending.pop(source)
-
-                for source, replacement in tuple(self._pending.items()):
-                    if source not in self._tree_nodes and original_node.deep_equals(source):
-                        del self._pending[source]
-                        return replacement
-                return updated_node
-
-        class ReplacementTransformer(CSTTransformer):
-            # libcst 1.9 types on_leave as returning the visited node's own type, but its runtime
-            # accepts any node or sentinel that fits the parent field, and libcst's own
-            # _ChildReplacementTransformer overrides it the same way. Covered by
-            # tests/execution/test_engine.py; drop the ignore when libcst widens the stub.
-            def on_leave(  # pyrefly: ignore[bad-override]
-                self,
-                original_node: CSTNode,
-                updated_node: CSTNode,
-            ) -> NodeReplacement[CSTNode]:
-                if original_node in replacements:
-                    replacement = replacements[original_node]
-                    if isinstance(replacement, CSTNode):
-                        collector = DescendantCollector()
-                        original_node.visit(collector)
-                        nested_replacements = {
-                            node: nested_replacement
-                            for node, nested_replacement in replacements.items()
-                            if node is not original_node and node in collector.nodes
-                        }
-                        if nested_replacements:
-                            target_collector = DescendantCollector()
-                            replacement.visit(target_collector)
-                            replacement = replacement.visit(
-                                StructuralReplacementTransformer(
-                                    nested_replacements, target_collector.nodes
-                                )
-                            )
-                    replacements[original_node] = replacement
-                    return replacement
-                return updated_node
-
-        updated: Module = self.module.visit(ReplacementTransformer())
+        updated: Module = self.module.visit(ReplacementTransformer(replacements))
         return updated
+
+
+class DescendantCollector(CSTTransformer):
+    def __init__(self) -> None:
+        self.nodes: set[CSTNode] = set()
+
+    def on_visit(self, node: CSTNode) -> bool:
+        self.nodes.add(node)
+        return True
+
+
+class StructuralReplacementTransformer(CSTTransformer):
+    def __init__(
+        self,
+        nested_replacements: Mapping[CSTNode, NodeReplacement[CSTNode]],
+        tree_nodes: set[CSTNode],
+    ) -> None:
+        self._pending = dict(nested_replacements)
+        self._tree_nodes = tree_nodes
+
+    # libcst 1.9 types on_leave as returning the visited node's own type, but its runtime
+    # accepts any node or sentinel that fits the parent field, and libcst's own
+    # _ChildReplacementTransformer overrides it the same way. Covered by
+    # tests/execution/test_engine.py; drop the ignore when libcst widens the stub.
+    def on_leave(  # pyrefly: ignore[bad-override]
+        self,
+        original_node: CSTNode,
+        updated_node: CSTNode,
+    ) -> NodeReplacement[CSTNode]:
+        for source in tuple(self._pending):
+            if original_node is source:
+                return self._pending.pop(source)
+
+        for source, replacement in tuple(self._pending.items()):
+            if source not in self._tree_nodes and original_node.deep_equals(source):
+                del self._pending[source]
+                return replacement
+        return updated_node
+
+
+class ReplacementTransformer(CSTTransformer):
+    def __init__(self, replacements: dict[CSTNode, NodeReplacement[CSTNode]]) -> None:
+        self._replacements = replacements
+
+    # libcst 1.9 types on_leave as returning the visited node's own type, but its runtime
+    # accepts any node or sentinel that fits the parent field, and libcst's own
+    # _ChildReplacementTransformer overrides it the same way. Covered by
+    # tests/execution/test_engine.py; drop the ignore when libcst widens the stub.
+    def on_leave(  # pyrefly: ignore[bad-override]
+        self,
+        original_node: CSTNode,
+        updated_node: CSTNode,
+    ) -> NodeReplacement[CSTNode]:
+        if original_node in self._replacements:
+            replacement = self._replacements[original_node]
+            if isinstance(replacement, CSTNode):
+                collector = DescendantCollector()
+                original_node.visit(collector)
+                nested_replacements = {
+                    node: nested_replacement
+                    for node, nested_replacement in self._replacements.items()
+                    if node is not original_node and node in collector.nodes
+                }
+                if nested_replacements:
+                    target_collector = DescendantCollector()
+                    replacement.visit(target_collector)
+                    replacement = replacement.visit(
+                        StructuralReplacementTransformer(
+                            nested_replacements, target_collector.nodes
+                        )
+                    )
+            self._replacements[original_node] = replacement
+            return replacement
+        return updated_node
 
 
 __all__ = [

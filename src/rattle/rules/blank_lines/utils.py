@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Protocol, runtime_checkable
 
 import libcst as cst
@@ -32,16 +33,20 @@ class NameCollector(cst.CSTVisitor):
     def __init__(self) -> None:
         self.names: set[str] = set()
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
-        del node
-        return False
+    def on_visit(self, node: cst.CSTNode) -> bool:
+        if isinstance(node, cst.Name):
+            self.names.add(node.value)
+            return False
+        return not isinstance(node, (cst.ClassDef, cst.FunctionDef))
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
-        del node
-        return False
+    def on_leave(self, original_node: cst.CSTNode) -> None:
+        pass
 
-    def visit_Name(self, node: cst.Name) -> None:
-        self.names.add(node.value)
+    def on_visit_attribute(self, node: cst.CSTNode, attribute: str) -> None:
+        pass
+
+    def on_leave_attribute(self, original_node: cst.CSTNode, attribute: str) -> None:
+        pass
 
 
 class NestedNameNodeCollector(cst.CSTVisitor):
@@ -50,8 +55,20 @@ class NestedNameNodeCollector(cst.CSTVisitor):
     def __init__(self) -> None:
         self.nodes: list[cst.Name] = []
 
-    def visit_Name(self, node: cst.Name) -> None:
-        self.nodes.append(node)
+    def on_visit(self, node: cst.CSTNode) -> bool:
+        if isinstance(node, cst.Name):
+            self.nodes.append(node)
+            return False
+        return True
+
+    def on_leave(self, original_node: cst.CSTNode) -> None:
+        pass
+
+    def on_visit_attribute(self, node: cst.CSTNode, attribute: str) -> None:
+        pass
+
+    def on_leave_attribute(self, original_node: cst.CSTNode, attribute: str) -> None:
+        pass
 
 
 class AttributeReceiverCollector(cst.CSTVisitor):
@@ -60,9 +77,20 @@ class AttributeReceiverCollector(cst.CSTVisitor):
     def __init__(self) -> None:
         self.receivers: list[cst.BaseExpression] = []
 
-    def visit_Attribute(self, node: cst.Attribute) -> bool:
-        self.receivers.append(node.value)
-        return False
+    def on_visit(self, node: cst.CSTNode) -> bool:
+        if isinstance(node, cst.Attribute):
+            self.receivers.append(node.value)
+            return False
+        return True
+
+    def on_leave(self, original_node: cst.CSTNode) -> None:
+        pass
+
+    def on_visit_attribute(self, node: cst.CSTNode, attribute: str) -> None:
+        pass
+
+    def on_leave_attribute(self, original_node: cst.CSTNode, attribute: str) -> None:
+        pass
 
 
 class ComparableExpressionCollector(cst.CSTVisitor):
@@ -71,23 +99,47 @@ class ComparableExpressionCollector(cst.CSTVisitor):
     def __init__(self) -> None:
         self.expressions: list[cst.BaseExpression] = []
 
-    def visit_Attribute(self, node: cst.Attribute) -> bool:
-        self.expressions.append(node)
+    def on_visit(self, node: cst.CSTNode) -> bool:
+        if isinstance(node, cst.Name):
+            self.expressions.append(node)
+            return False
+        if isinstance(node, (cst.Attribute, cst.Subscript)):
+            self.expressions.append(node)
         return True
 
-    def visit_Name(self, node: cst.Name) -> bool:
-        self.expressions.append(node)
-        return False
+    def on_leave(self, original_node: cst.CSTNode) -> None:
+        pass
 
-    def visit_Subscript(self, node: cst.Subscript) -> bool:
-        self.expressions.append(node)
-        return True
+    def on_visit_attribute(self, node: cst.CSTNode, attribute: str) -> None:
+        pass
+
+    def on_leave_attribute(self, original_node: cst.CSTNode, attribute: str) -> None:
+        pass
+
+
+@lru_cache(maxsize=2048)
+def _collect_names_cached(node: cst.CSTNode) -> frozenset[str]:
+    collector = NameCollector()
+    node.visit(collector)
+    return frozenset(collector.names)
+
+
+@lru_cache(maxsize=2048)
+def _collect_attribute_receivers_cached(node: cst.CSTNode) -> tuple[cst.BaseExpression, ...]:
+    collector = AttributeReceiverCollector()
+    node.visit(collector)
+    return tuple(collector.receivers)
+
+
+@lru_cache(maxsize=2048)
+def _collect_comparable_expressions_cached(node: cst.CSTNode) -> tuple[cst.BaseExpression, ...]:
+    collector = ComparableExpressionCollector()
+    node.visit(collector)
+    return tuple(collector.expressions)
 
 
 def collect_names(node: cst.CSTNode) -> set[str]:
-    collector = NameCollector()
-    node.visit(collector)
-    return collector.names
+    return set(_collect_names_cached(node))
 
 
 def collect_name_nodes_including_nested(node: cst.CSTNode) -> list[cst.Name]:
@@ -97,15 +149,11 @@ def collect_name_nodes_including_nested(node: cst.CSTNode) -> list[cst.Name]:
 
 
 def collect_attribute_receivers(node: cst.CSTNode) -> list[cst.BaseExpression]:
-    collector = AttributeReceiverCollector()
-    node.visit(collector)
-    return collector.receivers
+    return list(_collect_attribute_receivers_cached(node))
 
 
 def collect_comparable_expressions(node: cst.CSTNode) -> list[cst.BaseExpression]:
-    collector = ComparableExpressionCollector()
-    node.visit(collector)
-    return collector.expressions
+    return list(_collect_comparable_expressions_cached(node))
 
 
 def is_blank_line(line: cst.EmptyLine) -> bool:

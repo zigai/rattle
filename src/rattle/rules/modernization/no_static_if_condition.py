@@ -10,7 +10,6 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import libcst as cst
-import libcst.matchers as m
 
 from rattle.rule import Invalid, LintRule, Valid
 from rattle.rules.helpers import is_static_literal_expression
@@ -27,6 +26,7 @@ _CMP_OPS: dict[type[cst.BaseCompOp], Callable[[Any, Any], object]] = {
     cst.In: lambda a, b: a in b,
     cst.NotIn: lambda a, b: a not in b,
 }
+_NAME_TRUTHINESS = {"True": True, "False": False, "None": False}
 
 
 class NoStaticIfCondition(LintRule):
@@ -198,22 +198,19 @@ class NoStaticIfCondition(LintRule):
 
     @classmethod
     def _extract_static_bool(cls, node: cst.BaseExpression) -> bool | None:
-        if m.matches(node, m.Call()):
+        if isinstance(node, cst.Call):
             # cannot reason about function calls
             return None
 
         truthiness = cls._extract_literal_truthiness(node)
-        if m.matches(node, m.UnaryOperation(operator=m.Not())):
-            unary_node = cst.ensure_type(node, cst.UnaryOperation)
-            truthiness = cls._negate_static_bool(unary_node.expression)
+        if isinstance(node, cst.UnaryOperation) and isinstance(node.operator, cst.Not):
+            truthiness = cls._negate_static_bool(node.expression)
         elif isinstance(node, cst.UnaryOperation) and isinstance(
             node.operator, (cst.Minus, cst.Plus)
         ):
             truthiness = cls._extract_static_bool(node.expression)
-        elif m.matches(node, m.BooleanOperation()):
-            truthiness = cls._extract_static_bool_from_operation(
-                cst.ensure_type(node, cst.BooleanOperation)
-            )
+        elif isinstance(node, cst.BooleanOperation):
+            truthiness = cls._extract_static_bool_from_operation(node)
         elif isinstance(node, cst.NamedExpr):
             truthiness = cls._extract_static_bool(node.value)
         elif isinstance(node, (cst.GeneratorExp, cst.Lambda)):
@@ -252,10 +249,8 @@ class NoStaticIfCondition(LintRule):
     @staticmethod
     def _extract_literal_truthiness(node: cst.BaseExpression) -> bool | None:
         truthiness: bool | None = None
-        if m.matches(node, m.Name("True")):
-            truthiness = True
-        elif m.matches(node, m.Name("False") | m.Name("None")):
-            truthiness = False
+        if isinstance(node, cst.Name):
+            truthiness = _NAME_TRUTHINESS.get(node.value)
         elif isinstance(node, cst.Integer):
             truthiness = NoStaticIfCondition._integer_literal_truthiness(node)
         elif isinstance(node, cst.Float):
@@ -350,10 +345,10 @@ class NoStaticIfCondition(LintRule):
         left_value = cls._extract_static_bool(node.left)
         right_value = cls._extract_static_bool(node.right)
 
-        if m.matches(node.operator, m.Or()) and (right_value is True or left_value is True):
+        if isinstance(node.operator, cst.Or) and (right_value is True or left_value is True):
             return True
 
-        if m.matches(node.operator, m.And()) and (right_value is False or left_value is False):
+        if isinstance(node.operator, cst.And) and (right_value is False or left_value is False):
             return False
 
         if left_value is not None and right_value is not None:
