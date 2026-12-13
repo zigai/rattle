@@ -9,6 +9,7 @@ from pathlib import Path
 import trailrunner
 
 from rattle.cache import ResultCache
+from rattle.cache.keys import _fingerprint_session, _FingerprintSession
 from rattle.config.merge import generate_config
 from rattle.config.models import Config, Options
 from rattle.diagnostics import Result
@@ -16,6 +17,7 @@ from rattle.engine import MetricsHook
 from rattle.execution.files import rattle_configured_file, rattle_stdin
 from rattle.execution.parallel import (
     ConfiguredPath,
+    _clear_fork_fingerprint_session,
     _configured_path_batches,
     _configured_path_total_bytes,
     _default_worker_count,
@@ -43,6 +45,7 @@ class PathLintRun:
     included_paths: list[ConfiguredPath] = field(default_factory=list)
     cached_clean_results: list[Result] = field(default_factory=list)
     deferred_format_paths: list[Path] = field(default_factory=list)
+    _fingerprint_session: _FingerprintSession = field(default_factory=_FingerprintSession)
 
     def run(self) -> Generator[Result, bool, None]:
         paths = tuple(self.paths)
@@ -60,19 +63,22 @@ class PathLintRun:
             )
             return
 
-        self.included_paths = _configured_paths(
-            self._pending_paths(),
-            options=self.options,
-        )
-        for result in self.cached_clean_results:  # noqa: UP028 - list iterators cannot take send() responses
-            yield result
-        if not self.included_paths:
-            return
-        if len(self.included_paths) == 1 or not self.parallel:
-            yield from self.run_serial()
-            return
+        try:
+            self.included_paths = _configured_paths(
+                self._pending_paths(),
+                options=self.options,
+            )
+            for result in self.cached_clean_results:  # noqa: UP028 - list iterators cannot take send() responses
+                yield result
+            if not self.included_paths:
+                return
+            if len(self.included_paths) == 1 or not self.parallel:
+                yield from self.run_serial()
+                return
 
-        yield from self.run_parallel()
+            yield from self.run_parallel()
+        finally:
+            self._fingerprint_session.flush_source_import_cache()
 
     def run_serial(self) -> Generator[Result, bool, None]:
         for path, config, explicit_path in self.included_paths:
@@ -86,6 +92,7 @@ class PathLintRun:
                 options=self.options,
                 explicit_path=explicit_path,
                 metrics_hook=self.metrics_hook,
+                fingerprint_session=self._fingerprint_session,
             )
         if self.deferred_format_paths:
             format_paths(self.deferred_format_paths, Config(formatter="ruff"))
@@ -106,18 +113,23 @@ class PathLintRun:
         )
         context = _process_context()
         if context is not None:
-            _preload_rules_for_fork(self.included_paths)
+            with _fingerprint_session(self._fingerprint_session):
+                _preload_rules_for_fork(self.included_paths)
+            self._fingerprint_session.flush_source_import_cache()
         batches = _configured_path_batches(self.included_paths, concurrency=concurrency)
-        batch_results = _run_configured_batches(
-            batches, fn, concurrency=concurrency, context=context
-        )
-        for batch_result in batch_results:
-            self.deferred_format_paths.extend(batch_result.deferred_format_paths)
-            if self.metrics_hook is not None:
-                for metrics in batch_result.metrics:
-                    self.metrics_hook(metrics)
-            for result in batch_result.results:  # noqa: UP028 - list iterators cannot take send() responses
-                yield result
+        try:
+            batch_results = _run_configured_batches(
+                batches, fn, concurrency=concurrency, context=context
+            )
+            for batch_result in batch_results:
+                self.deferred_format_paths.extend(batch_result.deferred_format_paths)
+                if self.metrics_hook is not None:
+                    for metrics in batch_result.metrics:
+                        self.metrics_hook(metrics)
+                for result in batch_result.results:  # noqa: UP028 - list iterators cannot take send() responses
+                    yield result
+        finally:
+            _clear_fork_fingerprint_session()
 
         if self.deferred_format_paths:
             format_paths(self.deferred_format_paths, Config(formatter="ruff"))
@@ -128,11 +140,13 @@ class PathLintRun:
             self.cached_clean_results = []
             return [(path.resolve(), explicit_path) for path, explicit_path in self.expanded_paths]
 
-        collection = cache.collect_pending_paths(
-            self.expanded_paths,
-            include_diff=self.include_diff,
-            options=self.options,
-        )
+        self._fingerprint_session.bind_cache_root(cache.root)
+        with _fingerprint_session(self._fingerprint_session, cache_root=cache.root):
+            collection = cache.collect_pending_paths(
+                self.expanded_paths,
+                include_diff=self.include_diff,
+                options=self.options,
+            )
         self.cached_clean_results = collection.cached_results
         return collection.pending_paths
 

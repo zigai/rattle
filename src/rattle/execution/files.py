@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from rattle.cache import ResultCache
+from rattle.cache.keys import _fingerprint_session, _FingerprintSession
 from rattle.config.errors import ConfigError
 from rattle.config.merge import generate_config
 from rattle.config.models import Config, Options
@@ -33,6 +34,7 @@ class ConfiguredFileCacheSession:
     options: Options | None = None
     explicit_path: bool = False
     cache: ResultCache | None = None
+    fingerprint_session: _FingerprintSession | None = None
     cache_key: str = ""
     cached_results: list[Result] | None = None
     cached_autofix_rule_names: set[str] = field(default_factory=set)
@@ -51,6 +53,7 @@ class ConfiguredFileCacheSession:
         allow_cached_dirty_results: bool,
         options: Options | None,
         explicit_path: bool,
+        fingerprint_session: _FingerprintSession | None = None,
     ) -> ConfiguredFileCacheSession:
         return cls(
             path=path,
@@ -63,29 +66,31 @@ class ConfiguredFileCacheSession:
             options=options,
             explicit_path=explicit_path,
             cache=ResultCache.from_environment(),
+            fingerprint_session=fingerprint_session,
         )
 
     def read_complete_entry(self) -> bool:
         if self.cache is None:
             return False
 
-        self.cache_key = self.cache.result_key(
-            self.path,
-            self.stat,
-            self.config,
-            include_diff=self.include_diff,
-        )
-        self.cached_results, self.cached_autofix_rule_names, cached_result_is_complete = (
-            self.cache.read_configured_file(
-                self.cache_key,
+        with _fingerprint_session(self.fingerprint_session, cache_root=self.cache.root):
+            self.cache_key = self.cache.result_key(
+                self.path,
                 self.stat,
-                path=self.path,
-                config=self.config,
-                rules=self.rules,
-                autofix=self.autofix,
-                allow_cached_dirty_results=self.allow_cached_dirty_results,
+                self.config,
+                include_diff=self.include_diff,
             )
-        )
+            self.cached_results, self.cached_autofix_rule_names, cached_result_is_complete = (
+                self.cache.read_configured_file(
+                    self.cache_key,
+                    self.stat,
+                    path=self.path,
+                    config=self.config,
+                    rules=self.rules,
+                    autofix=self.autofix,
+                    allow_cached_dirty_results=self.allow_cached_dirty_results,
+                )
+            )
         return cached_result_is_complete
 
     def prepare_autofix_passthrough(self) -> list[Result]:
@@ -112,26 +117,27 @@ class ConfiguredFileCacheSession:
         if self.cache is None:
             return
 
-        if clean and not self.cached_passthrough:
-            self.cache.write_result(self.cache_key, self.stat, rules=self.rules)
-            self.cache.write_clean_status(
-                self.path,
-                self.stat,
-                options=self.options,
-                explicit_path=self.explicit_path,
-                include_diff=self.include_diff,
-                rules=self.rules,
-            )
-            return
+        with _fingerprint_session(self.fingerprint_session, cache_root=self.cache.root):
+            if clean and not self.cached_passthrough:
+                self.cache.write_result(self.cache_key, self.stat, rules=self.rules)
+                self.cache.write_clean_status(
+                    self.path,
+                    self.stat,
+                    options=self.options,
+                    explicit_path=self.explicit_path,
+                    include_diff=self.include_diff,
+                    rules=self.rules,
+                )
+                return
 
-        if cacheable and cache_violations:
-            self.cache.write_result(
-                self.cache_key,
-                self.stat,
-                source=content,
-                violations=cache_violations,
-                rules=self.rules,
-            )
+            if cacheable and cache_violations:
+                self.cache.write_result(
+                    self.cache_key,
+                    self.stat,
+                    source=content,
+                    violations=cache_violations,
+                    rules=self.rules,
+                )
 
 
 @dataclass
@@ -145,6 +151,7 @@ class ConfiguredFileRun:
     options: Options | None = None
     explicit_path: bool = False
     metrics_hook: MetricsHook | None = None
+    fingerprint_session: _FingerprintSession | None = None
     content: FileContent | None = None
     stat: os.stat_result | None = None
     rules: Collection[LintRule] = ()
@@ -167,6 +174,7 @@ class ConfiguredFileRun:
                     allow_cached_dirty_results=self.allow_cached_dirty_results,
                     options=self.options,
                     explicit_path=self.explicit_path,
+                    fingerprint_session=self.fingerprint_session,
                 )
                 if self.cache_session.read_complete_entry():
                     for result in self.cache_session.cached_results or []:
@@ -366,6 +374,7 @@ def rattle_configured_file(
     options: Options | None = None,
     explicit_path: bool = False,
     metrics_hook: MetricsHook | None = None,
+    fingerprint_session: _FingerprintSession | None = None,
 ) -> Generator[Result, bool, None]:
     yield from ConfiguredFileRun(
         path,
@@ -377,6 +386,7 @@ def rattle_configured_file(
         options=options,
         explicit_path=explicit_path,
         metrics_hook=metrics_hook,
+        fingerprint_session=fingerprint_session,
     ).run()
 
 

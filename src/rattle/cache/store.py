@@ -12,15 +12,16 @@ from msgspec import DecodeError, Struct
 from msgspec.json import encode as encode_json
 from platformdirs import user_cache_path
 
+from rattle.cache.imports import SOURCE_IMPORT_CACHE_FILENAME
 from rattle.cache.keys import (
     _cached_result_entry_matches_current_rules,
     _clean_cache_key,
     _clean_status_cache_key,
     _config_path_fingerprints,
     _decode_cached_source,
-    _rule_fingerprint_hash,
+    _fingerprint_session,
+    _rule_fingerprints_and_hash,
     _rule_fingerprints_match,
-    rule_cache_fingerprint,
 )
 from rattle.cache.models import (
     CACHE_VERSION,
@@ -115,7 +116,8 @@ class ResultCache:
         rules: Collection[LintRule] = (),
     ) -> None:
         entry_path = self._result_entry_path(cache_key)
-        rule_fingerprints: list[object] = [rule_cache_fingerprint(rule) for rule in rules]
+        with _fingerprint_session(cache_root=self.root):
+            rule_fingerprints, rule_fingerprint_hash = _rule_fingerprints_and_hash(rules)
         if violations:
             assert source is not None
             entry = ResultCacheEntry(
@@ -124,7 +126,7 @@ class ResultCache:
                 size=stat.st_size,
                 status="violations",
                 rule_fingerprints=rule_fingerprints,
-                rule_fingerprint_hash=_rule_fingerprint_hash(rule_fingerprints),
+                rule_fingerprint_hash=rule_fingerprint_hash,
                 source=base64.b64encode(source).decode("ascii"),
                 violations=[SerializedViolationCacheEntry.from_violation(v) for v in violations],
             )
@@ -135,7 +137,7 @@ class ResultCache:
                 size=stat.st_size,
                 status="clean",
                 rule_fingerprints=rule_fingerprints,
-                rule_fingerprint_hash=_rule_fingerprint_hash(rule_fingerprints),
+                rule_fingerprint_hash=rule_fingerprint_hash,
             )
 
         self._write_json(entry_path, entry, error_message="Failed to write clean cache")
@@ -150,24 +152,25 @@ class ResultCache:
         include_diff: bool,
         rules: Collection[LintRule],
     ) -> None:
-        config_fingerprints = _config_path_fingerprints(path, options=options)
-        cache_key = _clean_status_cache_key(
-            path,
-            stat,
-            options=options,
-            explicit_path=explicit_path,
-            include_diff=include_diff,
-            config_fingerprints=config_fingerprints,
-        )
-        entry_path = self._clean_status_entry_path(cache_key)
-        rule_fingerprints: list[object] = [rule_cache_fingerprint(rule) for rule in rules]
+        with _fingerprint_session(cache_root=self.root):
+            config_fingerprints = _config_path_fingerprints(path, options=options)
+            cache_key = _clean_status_cache_key(
+                path,
+                stat,
+                options=options,
+                explicit_path=explicit_path,
+                include_diff=include_diff,
+                config_fingerprints=config_fingerprints,
+            )
+            entry_path = self._clean_status_entry_path(cache_key)
+            rule_fingerprints, rule_fingerprint_hash = _rule_fingerprints_and_hash(rules)
         entry = CleanStatusCacheEntry(
             version=CACHE_VERSION,
             status="clean",
             mtime_ns=stat.st_mtime_ns,
             size=stat.st_size,
             rule_fingerprints=rule_fingerprints,
-            rule_fingerprint_hash=_rule_fingerprint_hash(rule_fingerprints),
+            rule_fingerprint_hash=rule_fingerprint_hash,
         )
         self._write_json(entry_path, entry, error_message="Failed to write clean status cache")
 
@@ -184,17 +187,18 @@ class ResultCache:
 
         cached_results: list[Result] = []
         remaining_paths: list[tuple[Path, bool]] = []
-        for path, explicit_path in pending_paths:
-            result = self._read_clean_status(
-                path,
-                options=options,
-                explicit_path=explicit_path,
-                include_diff=include_diff,
-            )
-            if result is None:
-                remaining_paths.append((path, explicit_path))
-            else:
-                cached_results.append(result)
+        with _fingerprint_session(cache_root=self.root):
+            for path, explicit_path in pending_paths:
+                result = self._read_clean_status(
+                    path,
+                    options=options,
+                    explicit_path=explicit_path,
+                    include_diff=include_diff,
+                )
+                if result is None:
+                    remaining_paths.append((path, explicit_path))
+                else:
+                    cached_results.append(result)
         return PendingPathCollection(remaining_paths, cached_results)
 
     def _result_entry_path(self, cache_key: str) -> Path:
@@ -218,12 +222,13 @@ class ResultCache:
         except (OSError, DecodeError):
             return None
 
-        if (
-            entry.mtime_ns != stat.st_mtime_ns
-            or entry.size != stat.st_size
-            or not _cached_result_entry_matches_current_rules(entry, rules)
-        ):
-            return None
+        with _fingerprint_session(cache_root=self.root):
+            if (
+                entry.mtime_ns != stat.st_mtime_ns
+                or entry.size != stat.st_size
+                or not _cached_result_entry_matches_current_rules(entry, rules)
+            ):
+                return None
         if entry.status == "clean":
             return [Result(path, violation=None, config=config)]
 
@@ -269,8 +274,15 @@ class ResultCache:
 
         if entry.mtime_ns != stat.st_mtime_ns or entry.size != stat.st_size:
             return None
-        if not _rule_fingerprints_match(entry.rule_fingerprints):
-            return None
+        with _fingerprint_session(cache_root=self.root) as session:
+            if (
+                not entry.rule_fingerprint_hash
+                or entry.rule_fingerprint_hash not in session.verified_rule_hashes
+            ):
+                if not _rule_fingerprints_match(entry.rule_fingerprints):
+                    return None
+                if entry.rule_fingerprint_hash:
+                    session.verified_rule_hashes.add(entry.rule_fingerprint_hash)
 
         return Result(path, violation=None)
 
@@ -302,6 +314,8 @@ def _prune_cache(
     try:
         paths = list(root.rglob("*.json"))
         for path in paths:
+            if path.name == SOURCE_IMPORT_CACHE_FILENAME:
+                continue
             try:
                 stat = path.stat()
             except OSError:

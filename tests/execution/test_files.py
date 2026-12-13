@@ -9,7 +9,14 @@ from libcst import Name, Pass
 
 from rattle.api import rattle_configured_file, rattle_paths, rattle_stdin
 from rattle.cache import ResultCache, rule_cache_fingerprint
+from rattle.cache.imports import (
+    SOURCE_IMPORT_CACHE_FILENAME,
+    SOURCE_IMPORT_CACHE_VERSION,
+    CachedSourceImportEntry,
+    SourceImportCache,
+)
 from rattle.cache.keys import (
+    _PARSED_IMPORTS_BY_HASH,
     _clean_status_cache_key,
     _decode_cached_source,
     _path_stat_fingerprint,
@@ -574,3 +581,180 @@ class TestApi:
 
         assert accepted_answers == [True]
         assert path.read_text() == "y\n"
+
+    def test_source_import_cache_reuses_entries_without_reparsing_and_invalidates_on_edit(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        package = tmp_path / "local_checks"
+        package.mkdir()
+        (package / "__init__.py").write_text("")
+        helper = package / "helper.py"
+        helper.write_text("FLAG = False\n")
+        (package / "rules.py").write_text(
+            "from rattle import LintRule\n"
+            "from .helper import FLAG\n"
+            "class ImportCacheRule(LintRule):\n"
+            "    def visit_Module(self, node):\n"
+            "        if FLAG:\n"
+            "            self.report(node, 'flagged')\n"
+        )
+        target = tmp_path / "sample.py"
+        target.write_text("pass\n")
+        config = Config(
+            path=target,
+            root=tmp_path,
+            enable=[
+                QualifiedRule(".local_checks.rules", "import-cache-rule", local=".", root=tmp_path)
+            ],
+        )
+        rules = collect_rules(config)
+        cache = ResultCache(tmp_path / "cache")
+        stat = target.stat()
+        cache_key = cache.result_key(target, stat, config, include_diff=False)
+
+        cache.write_result(cache_key, stat, rules=rules)
+        import_cache_file = cache.root / SOURCE_IMPORT_CACHE_FILENAME
+        assert import_cache_file.is_file()
+        mtime_before = import_cache_file.stat().st_mtime_ns
+
+        _PARSED_IMPORTS_BY_HASH.clear()
+        with patch("rattle.cache.keys.ast.parse", side_effect=AssertionError("unexpected parse")):
+            cached = cache._read_result(cache_key, stat, path=target, config=config, rules=rules)
+
+        assert cached == [Result(target, violation=None, config=config)]
+        assert import_cache_file.stat().st_mtime_ns == mtime_before
+
+        helper.write_text("FLAG = True  # changed\n")
+        _PARSED_IMPORTS_BY_HASH.clear()
+        assert cache._read_result(cache_key, stat, path=target, config=config, rules=rules) is None
+
+    def test_source_import_cache_ignores_corrupt_and_mismatched_files(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        source = tmp_path / "rule.py"
+        source.write_text("pass\n")
+        stat = source.stat()
+        cache_root = tmp_path / "cache"
+        cache_file = cache_root / SOURCE_IMPORT_CACHE_FILENAME
+        cache_root.mkdir()
+
+        cache_file.write_bytes(b"\xffinvalid")
+        assert (
+            SourceImportCache(cache_root).get(
+                source.as_posix(), stat.st_mtime_ns, stat.st_size, "abc"
+            )
+            is None
+        )
+
+        cache_file.write_text(
+            f'{{"version":"{SOURCE_IMPORT_CACHE_VERSION}","python_version":"2.7.0",'
+            f'"entries":{{"{source.as_posix()}":{{"mtime_ns":{stat.st_mtime_ns},'
+            f'"size":{stat.st_size},"source_hash":"abc","absolute_modules":[],'
+            f'"relative_imports":[]}}}}}}'
+        )
+        assert (
+            SourceImportCache(cache_root).get(
+                source.as_posix(), stat.st_mtime_ns, stat.st_size, "abc"
+            )
+            is None
+        )
+
+        cache_file.write_text(
+            '{"version":"rule-imports-v0","python_version":"3.11.0","entries":{}}'
+        )
+        assert (
+            SourceImportCache(cache_root).get(
+                source.as_posix(), stat.st_mtime_ns, stat.st_size, "abc"
+            )
+            is None
+        )
+
+    def test_source_import_cache_prunes_stale_and_evicts_oldest_entries(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        files = [tmp_path / f"mod_{index}.py" for index in range(5)]
+        for index, path in enumerate(files):
+            path.write_text(f"VALUE = {index}\n")
+
+        cache_root = tmp_path / "cache"
+        import_cache = SourceImportCache(cache_root, max_entries=3, prune_target=2)
+        for index, path in enumerate(files[:4]):
+            stat = path.stat()
+            import_cache.put(
+                path.as_posix(),
+                CachedSourceImportEntry(
+                    mtime_ns=stat.st_mtime_ns,
+                    size=stat.st_size,
+                    source_hash=f"hash-{index}",
+                    absolute_modules=(),
+                    relative_imports=(),
+                ),
+            )
+        # Delete mod_0 and edit mod_1 so both are stale before flush triggers pruning.
+        files[0].unlink()
+        files[1].write_text("VALUE = 1000\n")
+        stat_4 = files[4].stat()
+        import_cache.put(
+            files[4].as_posix(),
+            CachedSourceImportEntry(
+                mtime_ns=stat_4.st_mtime_ns,
+                size=stat_4.st_size,
+                source_hash="hash-4",
+                absolute_modules=(),
+                relative_imports=(),
+            ),
+        )
+        import_cache.flush()
+
+        reloaded = SourceImportCache(cache_root, max_entries=3, prune_target=2)
+        assert reloaded.get(files[0].as_posix(), 0, 0, "hash-0") is None
+        assert (
+            reloaded.get(
+                files[1].as_posix(),
+                files[1].stat().st_mtime_ns,
+                files[1].stat().st_size,
+                "hash-1",
+            )
+            is None
+        )
+        assert (
+            reloaded.get(
+                files[2].as_posix(),
+                files[2].stat().st_mtime_ns,
+                files[2].stat().st_size,
+                "hash-2",
+            )
+            is None
+        )
+        assert (
+            reloaded.get(
+                files[3].as_posix(),
+                files[3].stat().st_mtime_ns,
+                files[3].stat().st_size,
+                "hash-3",
+            )
+            is not None
+        )
+        assert (
+            reloaded.get(files[4].as_posix(), stat_4.st_mtime_ns, stat_4.st_size, "hash-4")
+            is not None
+        )
+
+    def test_source_import_cache_respects_disable_cache(self, tmp_path: Path) -> None:
+        path = tmp_path / "clean.py"
+        path.write_bytes(b"pass\n")
+        cache_dir = tmp_path / "cache"
+        config = Config(
+            path=path, root=tmp_path, enable=[QualifiedRule("rattle.rules.modernization")]
+        )
+
+        with patch.dict(
+            os.environ,
+            {"RATTLE_CACHE_DIR": cache_dir.as_posix(), "RATTLE_DISABLE_CACHE": "1"},
+        ):
+            list(rattle_configured_file(path, config=config))
+
+        assert not cache_dir.exists()

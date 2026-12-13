@@ -8,6 +8,11 @@ from dataclasses import dataclass, field
 from multiprocessing.context import BaseContext
 from pathlib import Path
 
+from rattle.cache.keys import (
+    _fingerprint_session,
+    _FingerprintSession,
+    _rule_fingerprints_and_hash,
+)
 from rattle.config.models import Config, Options
 from rattle.diagnostics import Result
 from rattle.engine import Metrics
@@ -16,6 +21,12 @@ from rattle.rule_loading import collect_rules
 
 ConfiguredPath = tuple[Path, Config, bool]
 ConfiguredPathBatch = list[ConfiguredPath]
+_fork_fingerprint_session: _FingerprintSession | None = None
+
+
+def _clear_fork_fingerprint_session() -> None:
+    global _fork_fingerprint_session
+    _fork_fingerprint_session = None
 
 
 @dataclass(frozen=True)
@@ -36,8 +47,15 @@ def _run_configured_batches(
     concurrency: int,
     context: BaseContext | None,
 ) -> Iterator[ConfiguredPathBatchResult]:
+    global _fork_fingerprint_session
     pool_context = context or multiprocessing.get_context()
-    pool = pool_context.Pool(concurrency, initializer=_ignore_interrupts)
+    fork_session = _fork_fingerprint_session
+    _fork_fingerprint_session = None
+    if fork_session is not None:
+        with _fingerprint_session(fork_session):
+            pool = pool_context.Pool(concurrency, initializer=_ignore_interrupts)
+    else:
+        pool = pool_context.Pool(concurrency, initializer=_ignore_interrupts)
     try:
         yield from pool.imap_unordered(run_batch, batches)
     except BaseException:
@@ -144,55 +162,60 @@ def _rattle_configured_file_batch_wrapper(
     deferred_format_paths: list[Path] = []
     metrics: list[Metrics] = []
     metrics_hook = (lambda value: metrics.append(dict(value))) if collect_metrics else None
-    for path, config, explicit_path in batch:
-        results.extend(
-            rattle_configured_file(
-                path,
-                config=config,
-                autofix=autofix,
-                include_diff=include_diff,
-                allow_cached_dirty_results=allow_cached_dirty_results,
-                deferred_format_paths=deferred_format_paths,
-                options=options,
-                explicit_path=explicit_path,
-                metrics_hook=metrics_hook,
+    with _fingerprint_session():
+        for path, config, explicit_path in batch:
+            results.extend(
+                rattle_configured_file(
+                    path,
+                    config=config,
+                    autofix=autofix,
+                    include_diff=include_diff,
+                    allow_cached_dirty_results=allow_cached_dirty_results,
+                    deferred_format_paths=deferred_format_paths,
+                    options=options,
+                    explicit_path=explicit_path,
+                    metrics_hook=metrics_hook,
+                )
             )
-        )
     return ConfiguredPathBatchResult(results, deferred_format_paths, metrics)
 
 
 def _preload_rules_for_fork(group: Collection[ConfiguredPath]) -> None:
+    global _fork_fingerprint_session
     seen: set[tuple[object, ...]] = set()
-    for _path, config, _explicit_path in group:
-        key = (
-            config.root,
-            config.enable_root_import,
-            tuple(str(selector) for selector in config.enable),
-            tuple(str(selector) for selector in config.disable),
-            tuple(
-                sorted(
-                    (
-                        rule_name,
-                        tuple(
-                            sorted(
-                                (
-                                    option_name,
-                                    repr(option_value),
+    with _fingerprint_session() as session:
+        for _path, config, _explicit_path in group:
+            key = (
+                config.root,
+                config.enable_root_import,
+                tuple(str(selector) for selector in config.enable),
+                tuple(str(selector) for selector in config.disable),
+                tuple(
+                    sorted(
+                        (
+                            rule_name,
+                            tuple(
+                                sorted(
+                                    (
+                                        option_name,
+                                        repr(option_value),
+                                    )
+                                    for option_name, option_value in options.items()
                                 )
-                                for option_name, option_value in options.items()
-                            )
-                        ),
+                            ),
+                        )
+                        for rule_name, options in config.options.items()
                     )
-                    for rule_name, options in config.options.items()
-                )
-            ),
-            config.tags,
-            config.python_version,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        collect_rules(config)
+                ),
+                config.tags,
+                config.python_version,
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            rules = collect_rules(config)
+            _rule_fingerprints_and_hash(rules)
+        _fork_fingerprint_session = session
 
 
 __all__ = ["ConfiguredPath", "ConfiguredPathBatch", "ConfiguredPathBatchResult"]
