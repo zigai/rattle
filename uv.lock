@@ -421,7 +421,7 @@ wheels = [
 
 [[package]]
 name = "interfacy"
-version = "0.9.0"
+version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "objinspect" },
@@ -430,11 +430,10 @@ dependencies = [
     { name = "stdl" },
     { name = "strto" },
     { name = "tomlkit" },
-    { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/48/42/6a9d26c67e0657e354ccd85e9242d1a5d2b316a3814b291f27442edb8122/interfacy-0.9.0.tar.gz", hash = "sha256:302e4e16c83d639d5167e51f32cbcf2ac247baa8212e60c83aedfd0e5f5b51e7", size = 164233, upload-time = "2026-10-11T21:04:30.843Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/02/c0d1bec5ac8f85e7d66769a2eab2934ecd02b8b692924887fe20131bccd9/interfacy-0.12.0.tar.gz", hash = "sha256:6f064e6f45478100146826008dc3dd538aa2358e6076a0ae5343c1f232fec655", size = 188164, upload-time = "2026-11-30T15:33:07.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/45/5a3f13feeee5bfcdfb81ee73edf4bb5ac38b6f904f0bda7898b2657437c3/interfacy-0.9.0-py3-none-any.whl", hash = "sha256:94a2e9ac07418be106000abc1f007d4a480c87a9eae13b52ae23a27d9feeef84", size = 216203, upload-time = "2026-10-11T21:04:29.349Z" },
+    { url = "https://files.pythonhosted.org/packages/26/3a/c4f5437f21ab68112d9fd30e591d9f60e1c0efceb983de00bcf8673d319e/interfacy-0.12.0-py3-none-any.whl", hash = "sha256:5accc88d4da8efbc3fe3661c9ad42f71aed1953c0053df21a58dc5511ae29885", size = 244068, upload-time = "2026-11-30T15:33:06.431Z" },
 ]
 
 [[package]]
@@ -718,16 +717,15 @@ wheels = [
 
 [[package]]
 name = "objinspect"
-version = "0.4.3"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docstring-parser" },
     { name = "stdl" },
-    { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/16/d543a6e8523327bfbb80808b862c698520d21c639977625d18c48fbd33ea/objinspect-0.4.3.tar.gz", hash = "sha256:29bad637e1a4a035260c50f8fabd0390bab6346fd0c19fd07c73fdec816bbce9", size = 80456, upload-time = "2026-04-28T06:42:09.248Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/16/6d/68175ab5f89441af31aa46881a70f1b065fbc60542c94ac00edca7accd2f/objinspect-1.1.0.tar.gz", hash = "sha256:d3d81e5e0e88a6de151a6234f60c1f91a094391fe5154cb287dc2bb51bac95aa", size = 17933, upload-time = "2026-12-10T22:22:23.168Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3c/f9/8cbc0e59248085d457e4a45f6b50e4712a4550d3c49582d173cb5c1d70bc/objinspect-0.4.3-py3-none-any.whl", hash = "sha256:d7286862665319d179f42584e76dce1c8aaf9268f20053c6590e47b848baf5b2", size = 20677, upload-time = "2026-04-28T06:42:08.011Z" },
+    { url = "https://files.pythonhosted.org/packages/03/b9/2c3a1c658690cf079d22ca1e79f91403b7e1f796e59e90b51a312f67778e/objinspect-1.1.0-py3-none-any.whl", hash = "sha256:00c4f87968880843edb552a96f4dbf2919bb20d3e1d7878e1e1936eb8ee2f38f", size = 20976, upload-time = "2026-12-10T22:22:22.29Z" },
 ]
 
 [[package]]
@@ -1352,16 +1350,16 @@ wheels = [
 
 [[package]]
 name = "stdl"
-version = "0.7.1"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "python-dateutil" },
     { name = "pyyaml" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6d/46/444487ec664820e0571380957d819278f24011e1de7a319de1b2fb1167eb/stdl-0.7.1.tar.gz", hash = "sha256:2977a481e92dd2ac59e9ff03c0ad92eef950c524f6f7de465c534cdf3e2863e0", size = 135456, upload-time = "2026-04-27T10:29:42.287Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/2e/ed10e55f5330726c0d28dbdf0a14f6b914464a9d1d34ff8fc9700a702679/stdl-0.9.0.tar.gz", hash = "sha256:231e988c9f1ef430ad6aa2f354c5b9f021a84eabab3a8bf93c6d72fde2a84b83", size = 44947, upload-time = "2026-11-16T15:29:50.578Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/63/d627b06ecc5a32803c0fd882272275084acb4437b54b1da731f7c9647ce4/stdl-0.7.1-py3-none-any.whl", hash = "sha256:91085c73aa30377df0bd08ab0384456bec41fda21c210058dfc8ab8a9c15e2b0", size = 44517, upload-time = "2026-04-27T10:29:41.277Z" },
+    { url = "https://files.pythonhosted.org/packages/92/2c/a23539a15eb0f8f0faf628d5312c93e4419de463dc9582a929d80c781abd/stdl-0.9.0-py3-none-any.whl", hash = "sha256:bb9510ee51d91d4247432a77535566f18e25ac38e4e060e2de13f64951eb7eb7", size = 46026, upload-time = "2026-11-16T15:29:49.259Z" },
 ]
 
 [[package]]
