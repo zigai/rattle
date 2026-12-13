@@ -15,7 +15,7 @@ from rattle.cli.commands.rules import rules_command
 from rattle.cli.commands.validate import validate_command
 from rattle.cli.environment import _version
 from rattle.cli.options import usage_error
-from rattle.config import CollectionError, ConfigError
+from rattle.errors import CollectionError, ConfigError
 
 CONFIG_PARAM = Param(short="c", metavar="<path>")
 CHECK_PARAMS = {

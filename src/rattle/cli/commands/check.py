@@ -3,8 +3,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from rattle.api import rattle_paths
-from rattle.cli.fixing import FixRun
 from rattle.cli.options import (
     STDIN,
     _resolve_input_paths,
@@ -12,8 +10,6 @@ from rattle.cli.options import (
     require_known_rules,
     usage_error,
 )
-from rattle.cli.reporting import FixReport, LintReport, _metrics_hook
-from rattle.rendering.console import AsyncConsole
 from rattle.rendering.models import OutputFormat
 
 
@@ -119,6 +115,11 @@ def check(
         output_template=output_template,
     )
     require_known_rules(paths, runtime_options)
+    from rattle.api import rattle_paths
+    from rattle.cli.fixing import FixRun
+    from rattle.cli.reporting import FixReport, LintReport, _metrics_hook
+    from rattle.rendering.console import AsyncConsole
+
     console = AsyncConsole()
     report: FixReport | LintReport
     try:

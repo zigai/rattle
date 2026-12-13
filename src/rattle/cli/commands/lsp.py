@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from rattle.cli.options import build_options, usage_error
-from rattle.config.models import LSPOptions
 
 MIN_PORT = 1
 MAX_PORT = 65535
+DEFAULT_DEBOUNCE_INTERVAL = 0.5
 
 
 def lsp(
@@ -14,7 +14,7 @@ def lsp(
     config: Path | None = None,
     ws: int | None = None,
     tcp: int | None = None,
-    debounce_interval: float = LSPOptions.debounce_interval,
+    debounce_interval: float = DEFAULT_DEBOUNCE_INTERVAL,
     no_stdio: bool = False,
 ) -> None:
     """Start the language server.
@@ -38,6 +38,7 @@ def lsp(
     if debounce_interval < 0:
         usage_error("--debounce-interval must be greater than or equal to 0")
 
+    from rattle.config.models import LSPOptions
     from rattle.lsp import LSP
 
     lsp_options = LSPOptions(

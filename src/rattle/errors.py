@@ -1,5 +1,30 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from rattle.config.models import RawConfig
+    from rattle.selectors import RuleSelector
+
+
 class RattleError(Exception):
     """Base exception for safe Rattle runtime failures."""
+
+
+class ConfigError(ValueError):
+    def __init__(self, msg: str, config: RawConfig | None = None) -> None:
+        super().__init__(msg)
+        self.config = config
+
+
+class CollectionError(RuntimeError):
+    def __init__(self, msg: str, rule: RuleSelector) -> None:
+        super().__init__(msg)
+        self.message = msg
+        self.rule = rule
+
+    def __reduce__(self) -> tuple[type[CollectionError], tuple[str, RuleSelector]]:
+        return type(self), (self.message, self.rule)
 
 
 class RattleExecutionError(RattleError):
@@ -24,6 +49,8 @@ class RattleRuleExecutionError(RattleError):
 
 
 __all__ = [
+    "CollectionError",
+    "ConfigError",
     "RattleError",
     "RattleExecutionError",
     "RattleFormatterError",

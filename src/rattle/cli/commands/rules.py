@@ -1,21 +1,21 @@
 from __future__ import annotations
 
-import json as json_module
-import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from rattle.cli.options import build_options, require_existing_path, usage_error
-from rattle.config import (
-    collect_rules,
-    generate_config,
-)
-from rattle.config.models import Options
 from rattle.rendering.console import colored, echo
-from rattle.rule import LintRule
-from rattle.testing import generate_lint_rule_test_cases
+
+if TYPE_CHECKING:
+    from rattle.config.models import Options
+    from rattle.rule import LintRule
 
 
 def _run_rule_tests(lint_rules: list[LintRule] | tuple[LintRule, ...]) -> None:
+    import unittest
+
+    from rattle.testing import generate_lint_rule_test_cases
+
     test_suite = unittest.TestSuite()
     loader = unittest.TestLoader()
     for test_case in generate_lint_rule_test_cases(lint_rules):
@@ -42,6 +42,8 @@ def _rule_description(rule: LintRule) -> str:
 
 
 def _test_rules(paths: tuple[Path, ...], options: Options) -> None:
+    from rattle.config import collect_rules, generate_config
+
     lint_rules_by_name: dict[str, LintRule] = {}
     for path in paths:
         path_config = generate_config(path.resolve(), options=options)
@@ -51,6 +53,8 @@ def _test_rules(paths: tuple[Path, ...], options: Options) -> None:
 
 
 def _print_rules(path: Path, options: Options) -> None:
+    from rattle.config import collect_rules, generate_config
+
     disabled: dict[type[LintRule], str] = {}
     enabled = collect_rules(generate_config(path, options=options), debug_reasons=disabled)
     echo(colored(f"Rules for {path}", bold=True))
@@ -66,6 +70,8 @@ def _print_rules(path: Path, options: Options) -> None:
 
 
 def _rules_json_data(path: Path, options: Options) -> dict[str, object]:
+    from rattle.config import collect_rules, generate_config
+
     disabled: dict[type[LintRule], str] = {}
     enabled = collect_rules(generate_config(path, options=options), debug_reasons=disabled)
     return {
@@ -111,6 +117,8 @@ def rules_command(
         return
 
     if json:
+        import json as json_module
+
         echo(
             json_module.dumps(
                 [_rules_json_data(path.resolve(), runtime_options) for path in resolved_paths],

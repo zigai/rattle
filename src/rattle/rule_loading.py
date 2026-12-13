@@ -19,6 +19,7 @@ from typing import TypeVar
 from packaging.specifiers import SpecifierSet
 
 from rattle.config.models import Config
+from rattle.errors import CollectionError
 from rattle.rule import LintRule
 from rattle.selectors import QualifiedRule, RuleSelector
 from rattle.util import append_sys_path
@@ -34,20 +35,17 @@ BUILTIN_RULE_COLLECTIONS = {
     "typing": "rattle.rules.typing",
 }
 BUILTIN_RULE_COLLECTION_MODULES = tuple(BUILTIN_RULE_COLLECTIONS.values())
+_LEGACY_RULE_COLLECTION_MODULE = BUILTIN_RULE_COLLECTIONS["legacy"]
+_CORE_BUILTIN_RULE_COLLECTION_MODULES = tuple(
+    module_name
+    for module_name in BUILTIN_RULE_COLLECTION_MODULES
+    if module_name != _LEGACY_RULE_COLLECTION_MODULE
+)
+_BUILTIN_RULE_COLLECTION_MODULE_SET = frozenset(BUILTIN_RULE_COLLECTION_MODULES)
 RATTLE_LOCAL_MODULE = "rattle.local"
 LOG = logging.getLogger(__name__)
 _logged_rule_load_failures: set[tuple[Path, Path | None, str, str]] = set()
 _rule_plan_cache: dict[tuple[object, ...], tuple[RulePlanEntry, ...]] = {}
-
-
-class CollectionError(RuntimeError):
-    def __init__(self, msg: str, rule: RuleSelector) -> None:
-        super().__init__(msg)
-        self.message = msg
-        self.rule = rule
-
-    def __reduce__(self) -> tuple[type[CollectionError], tuple[str, RuleSelector]]:
-        return type(self), (self.message, self.rule)
 
 
 @dataclass(frozen=True)
@@ -72,6 +70,7 @@ class RuleRegistry:
     import_errors: dict[QualifiedRule, Exception] = field(default_factory=dict)
     rules_by_key: dict[str, type[LintRule]] = field(default_factory=dict)
     rules_by_name: dict[str, list[type[LintRule]]] = field(default_factory=dict)
+    legacy_builtins_loaded: bool = False
 
     @classmethod
     def load(
@@ -84,13 +83,24 @@ class RuleRegistry:
         log_failures: bool = True,
     ) -> RuleRegistry:
         registry = cls(root=root, enable_root_import=enable_root_import, log_failures=log_failures)
-        for rule_type in set(_builtin_rule_types()):
+        for rule_type in _core_builtin_rule_types():
             registry.register(rule_type)
 
         import_selectors = sorted(
             {selector for selector in selectors if isinstance(selector, QualifiedRule)},
             key=str,
         )
+        if any(
+            selector.local
+            or selector.module == _LEGACY_RULE_COLLECTION_MODULE
+            or selector.module.startswith(f"{_LEGACY_RULE_COLLECTION_MODULE}.")
+            or not any(
+                selector.module == collection or selector.module.startswith(f"{collection}.")
+                for collection in _CORE_BUILTIN_RULE_COLLECTION_MODULES
+            )
+            for selector in import_selectors
+        ):
+            registry._ensure_legacy_builtins()
         with ExitStack() as stack:
             if registry.import_root is not None:
                 stack.enter_context(append_sys_path(registry.import_root))
@@ -110,6 +120,13 @@ class RuleRegistry:
                     registry.register(rule_type)
 
         return registry
+
+    def _ensure_legacy_builtins(self) -> None:
+        if self.legacy_builtins_loaded:
+            return
+        self.legacy_builtins_loaded = True
+        for rule_type in _legacy_builtin_rule_types():
+            self.register(rule_type)
 
     @property
     def import_root(self) -> Path | None:
@@ -141,7 +158,14 @@ class RuleRegistry:
                 raise CollectionError(f"could not find rule {selector}", selector)
             return RuleResolution(selector, rules, concrete=selector.name is not None)
 
-        if rules := self.rules_by_name.get(selector.value):
+        if (
+            not (rules := self.rules_by_name.get(selector.value))
+            and not self.legacy_builtins_loaded
+        ):
+            self._ensure_legacy_builtins()
+            rules = self.rules_by_name.get(selector.value)
+
+        if rules:
             if len(rules) == 1:
                 return RuleResolution(selector, (rules[0],), concrete=True)
             options = ", ".join(
@@ -335,11 +359,21 @@ def _rule_key_for_type(rule_type: type[LintRule]) -> str:
 
 
 @cache
-def _builtin_rule_types() -> tuple[type[LintRule], ...]:
+def _core_builtin_rule_types() -> tuple[type[LintRule], ...]:
     builtin_rules: list[type[LintRule]] = []
-    for module_name in BUILTIN_RULE_COLLECTION_MODULES:
+    for module_name in _CORE_BUILTIN_RULE_COLLECTION_MODULES:
         builtin_rules.extend(find_rules(QualifiedRule(module_name)))
     return tuple(builtin_rules)
+
+
+@cache
+def _legacy_builtin_rule_types() -> tuple[type[LintRule], ...]:
+    return tuple(find_rules(QualifiedRule(_LEGACY_RULE_COLLECTION_MODULE)))
+
+
+@cache
+def _builtin_rule_types() -> tuple[type[LintRule], ...]:
+    return (*_core_builtin_rule_types(), *_legacy_builtin_rule_types())
 
 
 def _option_key_aliases_for_rule_type(rule_type: type[LintRule]) -> set[str]:
@@ -358,11 +392,11 @@ def _option_key_aliases_for_rule_type(rule_type: type[LintRule]) -> set[str]:
             module_name = ".".join(local_parts[:idx])
             aliases.add(f".{module_name}:{name}")
 
-    if rule_type in set(_builtin_rule_types()):
-        aliases.add(name)
-        for module_name in BUILTIN_RULE_COLLECTION_MODULES:
-            if rule_type in set(find_rules(QualifiedRule(module_name))):
-                aliases.add(f"{module_name}:{name}")
+    if len(module_parts) >= 3:
+        collection_module = ".".join(module_parts[:3])
+        if collection_module in _BUILTIN_RULE_COLLECTION_MODULE_SET:
+            aliases.add(name)
+            aliases.add(f"{collection_module}:{name}")
 
     return aliases
 

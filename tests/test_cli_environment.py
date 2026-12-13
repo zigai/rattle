@@ -128,3 +128,37 @@ def test_rule_dependency_errors_identify_invoked_interpreter(
     assert f"Python interpreter: {sys.executable}" in result.stderr
     assert "dependencies" in result.stderr
     assert "environment" in result.stderr
+
+
+def test_top_level_import_and_help_defer_heavy_modules() -> None:
+    script = (
+        "import sys, rattle\n"
+        "for mod in ('libcst', 'rattle.api', 'rattle.config', 'trailrunner', 'pathspec'):\n"
+        "    assert mod not in sys.modules, f'eagerly imported {mod}'\n"
+        "from rattle.cli import main\n"
+        "try:\n"
+        "    main(['--help'])\n"
+        "except SystemExit as e:\n"
+        "    assert e.code == 0\n"
+        "for mod in ('libcst', 'rattle.api', 'rattle.config', 'rattle.engine', "
+        "'rattle.__version__', 'trailrunner', 'pathspec'):\n"
+        "    assert mod not in sys.modules, f'help imported {mod}'\n"
+        "exported = set(dir(rattle))\n"
+        "for name in rattle.__all__:\n"
+        "    assert name in exported, f'{name} missing from dir(rattle)'\n"
+        "    assert getattr(rattle, name) is not None\n"
+        "try:\n"
+        "    getattr(rattle, '__nonexistent_rattle_attr__')\n"
+        "except AttributeError:\n"
+        "    pass\n"
+        "else:\n"
+        "    raise AssertionError('missing attribute did not raise AttributeError')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr

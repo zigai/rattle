@@ -1,17 +1,9 @@
 from __future__ import annotations
 
-import json as json_module
 from pathlib import Path
 
 from rattle.cli.options import build_options
-from rattle.config import (
-    collect_rule_types,
-    generate_config,
-    parse_rule,
-    resolve_rule_type,
-)
 from rattle.rendering.console import echo
-from rattle.rendering.rule_info import RuleInfo, render_console_rule_info
 
 
 def explain_command(
@@ -27,6 +19,16 @@ def explain_command(
         config: Use this config file instead of discovered configuration.
         json: Print rule information as JSON.
     """
+    import json as json_module
+
+    from rattle.config import (
+        collect_rule_types,
+        generate_config,
+        parse_rule,
+        resolve_rule_type,
+    )
+    from rattle.rendering.rule_info import RuleInfo, render_console_rule_info
+
     runtime_options = build_options(
         config=config,
     )

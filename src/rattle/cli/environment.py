@@ -4,14 +4,14 @@ import logging
 import os
 import sys
 
-from rattle.__version__ import __version__
-
 DEBUG_ENV = "RATTLE_DEBUG"
 METRICS_ENV = "RATTLE_METRICS"
 TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
 def _version() -> str:
+    from rattle.__version__ import __version__
+
     return f"rattle {__version__}"
 
 

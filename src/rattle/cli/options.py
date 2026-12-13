@@ -1,18 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from rattle.cli.environment import DEBUG_ENV, METRICS_ENV, _configure_logging, _env_flag
-from rattle.config import (
-    RuleRegistry,
-    generate_config,
-    parse_rule,
-)
-from rattle.config.models import Options
 from rattle.rendering.console import echo
-from rattle.rendering.models import OutputFormat
-from rattle.selectors import RuleSelector
+
+if TYPE_CHECKING:
+    from rattle.config.models import Options
+    from rattle.rendering.models import OutputFormat
+    from rattle.selectors import RuleSelector
 
 STDIN = Path("-")
 
@@ -51,6 +48,8 @@ def require_known_rules(paths: tuple[Path, ...], options: Options) -> None:
     if not options.rules:
         return
 
+    from rattle.config import RuleRegistry, generate_config
+
     targets = paths[1:] if paths[0] == STDIN else paths
     for path in targets:
         config = generate_config(path.resolve(), options=options)
@@ -65,7 +64,11 @@ def require_known_rules(paths: tuple[Path, ...], options: Options) -> None:
 
 
 def parse_rules(rules: str | None) -> list[RuleSelector]:
-    selectors = (selector.strip() for selector in (rules or "").split(","))
+    if not rules:
+        return []
+    from rattle.config import parse_rule
+
+    selectors = (selector.strip() for selector in rules.split(","))
     return sorted({parse_rule(selector, Path.cwd()) for selector in selectors if selector}, key=str)
 
 
@@ -83,6 +86,8 @@ def build_options(
         usage_error("--jobs must be an integer greater than or equal to 1")
 
     _configure_logging()
+
+    from rattle.config.models import Options
 
     return Options(
         debug=True if _env_flag(DEBUG_ENV) else None,
